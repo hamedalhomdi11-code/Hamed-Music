@@ -132,7 +132,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
                 }
                 Spacer(Modifier.height(16.dp))
                 Text("موسيقاك في مكان واحد", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("إصدارات حديثة وترندات خلال آخر 30 يوماً", color = Color.LightGray, fontSize = 13.sp)
+                Text("الأغاني المشهورة أولاً • من الأحدث إلى الأقدم", color = Color.LightGray, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     separateCollections.forEach { item ->
@@ -145,7 +145,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
                                     tracks = if (item == "الأغاني") regions.flatMap { loadTracks(it, "", false) }
                                         .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
                                     else loadTracks("القرآن والأذكار", "", true)
-                                    error = if (tracks.isEmpty()) "لا توجد نتائج حديثة متاحة حالياً في هذه القائمة." else null
+                                    error = if (tracks.isEmpty()) "لا توجد نتائج متاحة حالياً في هذه القائمة." else null
                                 } catch (_: Exception) { error = "تعذر تحميل القائمة." }
                                 finally { loading = false }
                             }
@@ -164,7 +164,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
                                     else if (region == "الكل") regions.flatMap { loadTracks(it, query, false) }
                                         .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
                                     else loadTracks(region, query, false)
-                                    error = if (tracks.isEmpty()) "لا توجد نتائج حديثة متاحة حالياً." else null
+                                    error = if (tracks.isEmpty()) "لا توجد نتائج متاحة حالياً." else null
                                 } catch (_: Exception) { error = "تعذر تحميل هذه القائمة." }
                                 finally { loading = false }
                             }
@@ -187,7 +187,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
                                 else if (selected == "الكل") regions.flatMap { loadTracks(it, query, false) }
                                     .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
                                 else loadTracks(selected, query, false)
-                            if (tracks.isEmpty()) error = "لم نعثر على نتائج منشورة خلال آخر 30 يوماً."
+                            if (tracks.isEmpty()) error = "لم نعثر على نتائج مطابقة. جرّب كلمة بحث أخرى."
                         } catch (_: Exception) { error = "تعذر جلب النتائج. تحقق من الإنترنت وحاول مجدداً." }
                         loading = false
                     }
@@ -261,37 +261,53 @@ private suspend fun loadTracks(region: String, query: String, religious: Boolean
         "English" -> "us"
         else -> "sa"
     }
+    // Search for popular catalogue matches, not only releases labelled as new.
     val regionalTerm = when (region) {
-        "اليمني" -> "Yemeni new songs 2026"
-        "العراقي" -> "Iraqi new songs 2026"
-        "الخليجي" -> "Khaleeji new songs 2026"
-        "المصري" -> "Egyptian new songs 2026"
-        "العربي" -> "Arabic new songs 2026"
-        "English" -> "English new music hits 2026"
+        "اليمني" -> "Yemeni popular songs hits"
+        "العراقي" -> "Iraqi popular songs hits"
+        "الخليجي" -> "Khaleeji Gulf popular songs hits"
+        "المصري" -> "Egyptian popular songs hits"
+        "العربي" -> "Arabic popular songs top hits"
+        "English" -> "popular English hit songs"
         else -> "Quran recitation adhkar"
     }
     val term = if (query.isBlank()) regionalTerm else "$regionalTerm $query"
     val url = "https://itunes.apple.com/search?term=" + java.net.URLEncoder.encode(term, "UTF-8") +
         "&country=$country&media=music&entity=song&limit=200"
-    val request = Request.Builder().url(url).header("User-Agent", "HamedMusic/1.1").build()
-    OkHttpClient().newCall(request).execute().use { response ->
-        if (!response.isSuccessful) error("HTTP ${response.code}")
-        val array = JSONObject(response.body?.string() ?: "{}").optJSONArray("results") ?: return@withContext emptyList()
-        val cutoff = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
-        (0 until array.length()).mapNotNull { i ->
-            val item = array.optJSONObject(i) ?: return@mapNotNull null
-            val preview = item.optString("previewUrl")
-            val releaseDate = item.optString("releaseDate")
-            val released = runCatching { java.time.Instant.parse(releaseDate).toEpochMilli() }.getOrDefault(0L)
-            val title = item.optString("trackName", "بدون عنوان")
-            val artist = item.optString("artistName", "فنان غير معروف")
-            val searchable = "$title $artist".lowercase()
-            val religiousTerms = listOf("quran", "qur'an", "قرآن", "اذكار", "أذكار", "دعاء", "تلاوة", "recitation", "adhkar")
-            val looksReligious = religiousTerms.any { searchable.contains(it) }
-            val categoryMatches = if (religious) looksReligious else !looksReligious
-            if (preview.isBlank() || preview == "null" || released < cutoff || !categoryMatches) null else Track(
-                title, artist, preview, item.optString("artworkUrl100", ""), releaseDate
-            )
-        }.distinctBy { it.preview }.sortedByDescending { it.releaseDate }
+    val request = Request.Builder().url(url).header("User-Agent", "HamedMusic/1.2").build()
+    val client = OkHttpClient()
+    val religiousTerms = listOf("quran", "qur'an", "قرآن", "اذكار", "أذكار", "دعاء", "تلاوة", "recitation", "adhkar")
+    val seen = mutableSetOf<String>()
+    val collected = mutableListOf<Track>()
+    // Progressive fallback: 30d -> 60d -> 90d -> 180d -> 365d -> all years.
+    // Keep the provider's relevance order within each window (a practical popularity signal).
+    val windowsInDays = listOf(30, 60, 90, 180, 365, Int.MAX_VALUE)
+    for (days in windowsInDays) {
+        val responseTracks = client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("HTTP ${response.code}")
+            val array = JSONObject(response.body?.string() ?: "{}").optJSONArray("results")
+                ?: return@use emptyList<Track>()
+            val cutoff = if (days == Int.MAX_VALUE) 0L else
+                System.currentTimeMillis() - days.toLong() * 24L * 60L * 60L * 1000L
+            (0 until array.length()).mapNotNull { i ->
+                val item = array.optJSONObject(i) ?: return@mapNotNull null
+                val preview = item.optString("previewUrl")
+                val releaseDate = item.optString("releaseDate")
+                val released = runCatching { java.time.Instant.parse(releaseDate).toEpochMilli() }.getOrDefault(0L)
+                val title = item.optString("trackName", "بدون عنوان")
+                val artist = item.optString("artistName", "فنان غير معروف")
+                val searchable = "$title $artist".lowercase()
+                val looksReligious = religiousTerms.any { searchable.contains(it) }
+                val categoryMatches = if (religious) looksReligious else !looksReligious
+                if (preview.isBlank() || preview == "null" || released < cutoff || !categoryMatches) null
+                else Track(title, artist, preview, item.optString("artworkUrl100", ""), releaseDate)
+            }
+        }
+        responseTracks.forEach { track ->
+            if (seen.add(track.preview)) collected.add(track)
+        }
+        // Do not stop at a tiny handful of recent releases; broaden until there is a useful list.
+        if (collected.size >= 30 || days == Int.MAX_VALUE) break
     }
+    collected
 }
