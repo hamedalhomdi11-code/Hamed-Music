@@ -32,9 +32,14 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val upstream = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+            .setUserAgent("Mozilla/5.0 (Linux; Android 15; Android) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+            .setConnectTimeoutMs(20000)
+            .setReadTimeoutMs(30000)
             .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(mapOf("Referer" to "https://www.youtube.com/"))
+            .setDefaultRequestProperties(mapOf(
+                "Referer" to "https://www.youtube.com/",
+                "Origin" to "https://www.youtube.com"
+            ))
         val resolving = ResolvingDataSource.Factory(upstream) { dataSpec ->
             val watchUrl = dataSpec.uri.toString()
             val streamUrl = YoutubePlaybackResolver.resolve(watchUrl)
