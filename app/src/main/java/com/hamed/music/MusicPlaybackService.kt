@@ -73,8 +73,8 @@ class MusicPlaybackService : MediaSessionService() {
             refillPage = null
             queuedUrls.clear()
         }
-        exoPlayer.mediaItems.forEach { item ->
-            item.localConfiguration?.uri?.toString()?.let { queuedUrls.add(it) }
+        (0 until exoPlayer.mediaItemCount).forEach { index ->
+            exoPlayer.getMediaItemAt(index).localConfiguration?.uri?.toString()?.let { queuedUrls.add(it) }
         }
         refilling = true
         refillScope.launch {
