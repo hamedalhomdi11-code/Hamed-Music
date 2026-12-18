@@ -34,7 +34,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
-data class Track(val title: String, val artist: String, val preview: String, val artwork: String)
+data class Track(val title: String, val artist: String, val preview: String, val artwork: String, val releaseDate: String = "")
 
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? by mutableStateOf(null)
@@ -51,14 +51,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             HamedMusicApp(
                 player = controller,
-                onPlay = { tracks, index ->
-                    val items = tracks.map { track ->
-                        MediaItem.Builder().setUri(track.preview).setMediaMetadata(
-                            MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
-                                .setArtworkUri(android.net.Uri.parse(track.artwork)).build()
-                        ).build()
-                    }
-                    controller?.setMediaItems(items, index, 0L)
+                onPlay = { track ->
+                    // iTunes provides short preview clips, not full-song streams.
+                    // Play one selected preview only; never auto-advance to another song.
+                    val item = MediaItem.Builder().setUri(track.preview).setMediaMetadata(
+                        MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
+                            .setArtworkUri(android.net.Uri.parse(track.artwork)).build()
+                    ).build()
+                    controller?.setMediaItem(item)
                     controller?.prepare()
                     controller?.play()
                 }
@@ -74,9 +74,12 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -> Unit) {
-    val regions = listOf("اليمني", "العراقي", "الخليجي", "العربي")
+private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
+    val regions = listOf("اليمني", "العراقي", "الخليجي", "المصري", "العربي", "English")
+    val separateCollections = listOf("الأغاني", "القرآن والأذكار")
+    var collection by remember { mutableStateOf("الأغاني") }
     var selected by remember { mutableStateOf("الكل") }
+    var activeTrack by remember { mutableStateOf<Track?>(null) }
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -100,19 +103,16 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
         // Load a mixed Arabic home feed immediately; no category tap required.
         loading = true
         try {
-            val deferred = regions.map { region -> async { loadTracks(region, "") } }
-            tracks = deferred.flatMap { it.await() }.distinctBy { it.preview }.take(50)
+            val deferred = regions.map { region -> async { loadTracks(region, "", false) } }
+            tracks = deferred.flatMap { it.await() }.distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
             if (tracks.isEmpty()) error = "لم تتوفر أغاني الآن. اسحب للتحديث أو جرّب البحث."
         } catch (_: Exception) {
             error = "تعذر تحميل القائمة التلقائية. تحقق من الإنترنت."
         } finally { loading = false }
     }
 
-    val currentIndex = player?.currentMediaItemIndex ?: -1
-    val currentTrack = tracks.getOrNull(currentIndex)
+    val currentTrack = activeTrack
     val isPlaying = player?.isPlaying == true
-    val canGoNext = player?.hasNextMediaItem() == true
-    val canGoPrevious = player?.hasPreviousMediaItem() == true
     // Read the revision so Compose refreshes the player labels after steering-wheel commands.
     @Suppress("UNUSED_VARIABLE") val revision = playbackRevision
 
@@ -132,26 +132,41 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                 }
                 Spacer(Modifier.height(16.dp))
                 Text("موسيقاك في مكان واحد", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("اختيارات عربية متنوعة تتجدد عند فتح التطبيق", color = Color.LightGray, fontSize = 13.sp)
-                Spacer(Modifier.height(14.dp))
+                Text("إصدارات حديثة وترندات خلال آخر 30 يوماً", color = Color.LightGray, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    separateCollections.forEach { item ->
+                        FilterChip(selected = collection == item, onClick = {
+                            collection = item
+                            selected = "الكل"
+                            loading = true
+                            scope.launch {
+                                try {
+                                    tracks = if (item == "الأغاني") regions.flatMap { loadTracks(it, "", false) }
+                                        .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
+                                    else loadTracks("القرآن والأذكار", "", true)
+                                    error = if (tracks.isEmpty()) "لا توجد نتائج حديثة متاحة حالياً في هذه القائمة." else null
+                                } catch (_: Exception) { error = "تعذر تحميل القائمة." }
+                                finally { loading = false }
+                            }
+                        }, label = { Text(item) })
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (listOf("الكل") + regions).forEach { region ->
+                    (listOf("الكل") + if (collection == "الأغاني") regions else listOf("القرآن والأذكار")).forEach { region ->
                         FilterChip(selected = selected == region, onClick = {
                             selected = region
-                            if (region == "الكل") {
-                                loading = true
-                                scope.launch {
-                                    try { tracks = regions.flatMap { loadTracks(it, "") }.distinctBy { it.preview }.take(50) }
-                                    catch (_: Exception) { error = "تعذر تحديث القائمة." }
-                                    finally { loading = false }
-                                }
-                            } else {
-                                loading = true
-                                scope.launch {
-                                    try { tracks = loadTracks(region, "") }
-                                    catch (_: Exception) { error = "تعذر تحميل هذه القائمة." }
-                                    finally { loading = false }
-                                }
+                            loading = true
+                            scope.launch {
+                                try {
+                                    tracks = if (collection == "القرآن والأذكار") loadTracks("القرآن والأذكار", query, true)
+                                    else if (region == "الكل") regions.flatMap { loadTracks(it, query, false) }
+                                        .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
+                                    else loadTracks(region, query, false)
+                                    error = if (tracks.isEmpty()) "لا توجد نتائج حديثة متاحة حالياً." else null
+                                } catch (_: Exception) { error = "تعذر تحميل هذه القائمة." }
+                                finally { loading = false }
                             }
                         }, label = { Text(region) },
                             colors = FilterChipDefaults.filterChipColors(
@@ -168,9 +183,11 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                     loading = true; error = null
                     scope.launch {
                         try {
-                            tracks = if (selected == "الكل") regions.flatMap { loadTracks(it, query) }.distinctBy { it.preview }.take(50)
-                                else loadTracks(selected, query)
-                            if (tracks.isEmpty()) error = "لم تتوفر معاينات لهذه العبارة حالياً."
+                            tracks = if (collection == "القرآن والأذكار") loadTracks("القرآن والأذكار", query, true)
+                                else if (selected == "الكل") regions.flatMap { loadTracks(it, query, false) }
+                                    .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
+                                else loadTracks(selected, query, false)
+                            if (tracks.isEmpty()) error = "لم نعثر على نتائج منشورة خلال آخر 30 يوماً."
                         } catch (_: Exception) { error = "تعذر جلب النتائج. تحقق من الإنترنت وحاول مجدداً." }
                         loading = false
                     }
@@ -186,15 +203,9 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                         Text(currentTrack?.title ?: "جاهز للتشغيل", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text(currentTrack?.artist ?: "اختر أغنية من القائمة", color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                            IconButton(onClick = { if (canGoPrevious) player?.seekToPreviousMediaItem() }, enabled = canGoPrevious) {
-                                Icon(Icons.Default.SkipPrevious, "السابق", tint = Color.White)
-                            }
                             IconButton(onClick = { if (isPlaying) player?.pause() else player?.play() }, enabled = player != null) {
                                 Icon(if (isPlaying) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled,
                                     if (isPlaying) "إيقاف مؤقت" else "تشغيل", tint = Color(0xFF55D6BE), modifier = Modifier.size(38.dp))
-                            }
-                            IconButton(onClick = { if (canGoNext) player?.seekToNextMediaItem() }, enabled = canGoNext) {
-                                Icon(Icons.Default.SkipNext, "التالي", tint = Color.White)
                             }
                             Spacer(Modifier.width(14.dp))
                             IconButton(onClick = { volume = (volume - 0.1f).coerceAtLeast(0f); player?.volume = volume }) {
@@ -219,7 +230,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     itemsIndexed(tracks) { index, track ->
                         Row(Modifier.fillMaxWidth().background(Color(0xFF191923), RoundedCornerShape(15.dp))
-                            .clickable { onPlay(tracks, index) }.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                            .clickable { activeTrack = track; onPlay(track) }.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(48.dp).background(Color(0xFF302640), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Default.MusicNote, null, tint = Color(0xFFB99AFF))
                             }
@@ -228,7 +239,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                                 Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 Text(track.artist, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
                             }
-                            IconButton(onClick = { onPlay(tracks, index) }) {
+                            IconButton(onClick = { activeTrack = track; onPlay(track) }) {
                                 Icon(Icons.Default.PlayCircle, null, tint = Color(0xFF55D6BE))
                             }
                         }
@@ -243,33 +254,44 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
     }
 }
 
-private suspend fun loadTracks(region: String, query: String): List<Track> = withContext(Dispatchers.IO) {
+private suspend fun loadTracks(region: String, query: String, religious: Boolean): List<Track> = withContext(Dispatchers.IO) {
     val country = when (region) {
         "العراقي" -> "iq"
-        "العربي" -> "eg"
+        "المصري", "العربي" -> "eg"
+        "English" -> "us"
         else -> "sa"
     }
     val regionalTerm = when (region) {
-        "اليمني" -> "Yemeni music"
-        "العراقي" -> "Iraqi music"
-        "الخليجي" -> "Khaleeji music"
-        else -> "Arabic music"
+        "اليمني" -> "Yemeni new songs 2026"
+        "العراقي" -> "Iraqi new songs 2026"
+        "الخليجي" -> "Khaleeji new songs 2026"
+        "المصري" -> "Egyptian new songs 2026"
+        "العربي" -> "Arabic new songs 2026"
+        "English" -> "English new music hits 2026"
+        else -> "Quran recitation adhkar"
     }
     val term = if (query.isBlank()) regionalTerm else "$regionalTerm $query"
     val url = "https://itunes.apple.com/search?term=" + java.net.URLEncoder.encode(term, "UTF-8") +
-        "&country=$country&media=music&entity=song&limit=50"
-    val request = Request.Builder().url(url).header("User-Agent", "HamedMusic/1.0").build()
+        "&country=$country&media=music&entity=song&limit=200"
+    val request = Request.Builder().url(url).header("User-Agent", "HamedMusic/1.1").build()
     OkHttpClient().newCall(request).execute().use { response ->
         if (!response.isSuccessful) error("HTTP ${response.code}")
         val array = JSONObject(response.body?.string() ?: "{}").optJSONArray("results") ?: return@withContext emptyList()
+        val cutoff = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
         (0 until array.length()).mapNotNull { i ->
             val item = array.optJSONObject(i) ?: return@mapNotNull null
             val preview = item.optString("previewUrl")
-            if (preview.isBlank() || preview == "null") null else Track(
-                item.optString("trackName", "بدون عنوان"),
-                item.optString("artistName", "فنان غير معروف"),
-                preview, item.optString("artworkUrl100", "")
+            val releaseDate = item.optString("releaseDate")
+            val released = runCatching { java.time.Instant.parse(releaseDate).toEpochMilli() }.getOrDefault(0L)
+            val title = item.optString("trackName", "بدون عنوان")
+            val artist = item.optString("artistName", "فنان غير معروف")
+            val searchable = "$title $artist".lowercase()
+            val religiousTerms = listOf("quran", "qur'an", "قرآن", "اذكار", "أذكار", "دعاء", "تلاوة", "recitation", "adhkar")
+            val looksReligious = religiousTerms.any { searchable.contains(it) }
+            val categoryMatches = if (religious) looksReligious else !looksReligious
+            if (preview.isBlank() || preview == "null" || released < cutoff || !categoryMatches) null else Track(
+                title, artist, preview, item.optString("artworkUrl100", ""), releaseDate
             )
-        }.distinctBy { it.preview }
+        }.distinctBy { it.preview }.sortedByDescending { it.releaseDate }
     }
 }
