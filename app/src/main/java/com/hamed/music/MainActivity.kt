@@ -221,7 +221,10 @@ private fun HamedMusicApp(
                 // Keep one WebView attached outside the lazy list so scrolling and PiP never destroy playback.
                 OfficialYouTubePlayer(
                     activeTrack, pipMode, { playing = it; onPlaybackChanged(it) }, onWebViewReady,
-                    {}, { playerError = it },
+                    { scope.launch {
+                        val idx = latestTracks.indexOfFirst { it.preview == activeTrack?.preview }
+                        if (idx >= 0 && idx + 1 < latestTracks.size) activeTrack = latestTracks[idx + 1]
+                    } }, { playerError = it },
                     if (pipMode) Modifier.fillMaxSize()
                     else Modifier.fillMaxWidth().padding(horizontal = 16.dp).aspectRatio(16f / 9f)
                 )
