@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -29,6 +30,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -51,16 +53,25 @@ class MainActivity : ComponentActivity() {
         setContent {
             HamedMusicApp(
                 player = controller,
-                onPlay = { track ->
-                    // iTunes provides short preview clips, not full-song streams.
-                    // Play one selected preview only; never auto-advance to another song.
-                    val item = MediaItem.Builder().setUri(track.preview).setMediaMetadata(
-                        MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
-                            .setArtworkUri(android.net.Uri.parse(track.artwork)).build()
-                    ).build()
-                    controller?.setMediaItem(item)
+                onPlay = { queue, startIndex ->
+                    val items = queue.map { track ->
+                        MediaItem.Builder().setUri(track.preview).setMediaMetadata(
+                            MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
+                                .setArtworkUri(android.net.Uri.parse(track.artwork)).build()
+                        ).build()
+                    }
+                    controller?.setMediaItems(items, startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)), 0L)
                     controller?.prepare()
                     controller?.play()
+                },
+                onAppend = { additions ->
+                    val items = additions.map { track ->
+                        MediaItem.Builder().setUri(track.preview).setMediaMetadata(
+                            MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
+                                .setArtworkUri(android.net.Uri.parse(track.artwork)).build()
+                        ).build()
+                    }
+                    if (items.isNotEmpty()) controller?.addMediaItems(items)
                 }
             )
         }
@@ -74,7 +85,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
+private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -> Unit, onAppend: (List<Track>) -> Unit) {
     val regions = listOf("اليمني", "العراقي", "الخليجي", "المصري", "العربي", "English")
     val separateCollections = listOf("الأغاني", "القرآن والأذكار")
     var collection by remember { mutableStateOf("الأغاني") }
@@ -86,7 +97,31 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
     var query by remember { mutableStateOf("") }
     var playbackRevision by remember { mutableIntStateOf(0) }
     var volume by remember { mutableFloatStateOf(0.75f) }
+    var page by remember { mutableIntStateOf(0) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var knownPreviews by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    suspend fun loadMoreTracks() {
+        if (loadingMore || collection != "الأغاني") return
+        loadingMore = true
+        try {
+            val nextPage = page + 1
+            val offset = nextPage * 200
+            val fetched = if (selected == "الكل") regions.flatMap { loadTracks(it, query, false, offset) }
+                else loadTracks(selected, query, false, offset)
+            val fresh = fetched.filter { it.preview !in knownPreviews }.distinctBy { it.preview }
+            page = nextPage
+            if (fresh.isNotEmpty()) {
+                knownPreviews = knownPreviews + fresh.map { it.preview }
+                tracks = tracks + fresh
+                onAppend(fresh)
+            }
+        } catch (_: Exception) {
+            // A failed refill must never interrupt the queue already playing.
+        } finally { loadingMore = false }
+    }
 
     DisposableEffect(player) {
         if (player == null) return@DisposableEffect onDispose { }
@@ -104,11 +139,35 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
         loading = true
         try {
             val deferred = regions.map { region -> async { loadTracks(region, "", false) } }
-            tracks = deferred.flatMap { it.await() }.distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
+            tracks = deferred.flatMap { it.await() }.distinctBy { it.preview }.sortedByDescending { it.releaseDate }
+            knownPreviews = tracks.map { it.preview }.toSet()
+            page = 0
             if (tracks.isEmpty()) error = "لم تتوفر أغاني الآن. اسحب للتحديث أو جرّب البحث."
         } catch (_: Exception) {
             error = "تعذر تحميل القائمة التلقائية. تحقق من الإنترنت."
         } finally { loading = false }
+    }
+
+    DisposableEffect(player) {
+        if (player == null) return@DisposableEffect onDispose { }
+        val queueListener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (player.mediaItemCount - player.currentMediaItemIndex <= 4) {
+                    scope.launch { loadMoreTracks() }
+                }
+            }
+        }
+        player.addListener(queueListener)
+        onDispose { player.removeListener(queueListener) }
+    }
+
+    LaunchedEffect(listState, tracks.size) {
+        snapshotFlow {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible >= tracks.size - 5
+        }.distinctUntilChanged().collect { nearEnd ->
+            if (nearEnd && tracks.isNotEmpty()) loadMoreTracks()
+        }
     }
 
     val currentTrack = activeTrack
@@ -227,10 +286,10 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
                 }
                 if (error != null) Text(error!!, color = Color(0xFFFFB4AB), fontSize = 13.sp)
                 if (tracks.isNotEmpty()) Text("مختارات لك • ${tracks.size} أغنية", color = Color(0xFFB99AFF), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 5.dp))
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                LazyColumn(state = listState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     itemsIndexed(tracks) { index, track ->
                         Row(Modifier.fillMaxWidth().background(Color(0xFF191923), RoundedCornerShape(15.dp))
-                            .clickable { activeTrack = track; onPlay(track) }.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                            .clickable { activeTrack = track; onPlay(tracks, index) }.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(48.dp).background(Color(0xFF302640), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Default.MusicNote, null, tint = Color(0xFFB99AFF))
                             }
@@ -239,7 +298,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
                                 Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 Text(track.artist, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
                             }
-                            IconButton(onClick = { activeTrack = track; onPlay(track) }) {
+                            IconButton(onClick = { activeTrack = track; onPlay(tracks, index) }) {
                                 Icon(Icons.Default.PlayCircle, null, tint = Color(0xFF55D6BE))
                             }
                         }
@@ -254,7 +313,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (Track) -> Unit) {
     }
 }
 
-private suspend fun loadTracks(region: String, query: String, religious: Boolean): List<Track> = withContext(Dispatchers.IO) {
+private suspend fun loadTracks(region: String, query: String, religious: Boolean, offset: Int = 0): List<Track> = withContext(Dispatchers.IO) {
     val country = when (region) {
         "العراقي" -> "iq"
         "المصري", "العربي" -> "eg"
@@ -272,7 +331,7 @@ private suspend fun loadTracks(region: String, query: String, religious: Boolean
     }
     val term = if (query.isBlank()) regionalTerm else "$regionalTerm $query"
     val url = "https://itunes.apple.com/search?term=" + java.net.URLEncoder.encode(term, "UTF-8") +
-        "&country=$country&media=music&entity=song&limit=200"
+        "&country=$country&media=music&entity=song&limit=200&offset=$offset"
     val request = Request.Builder().url(url).header("User-Agent", "HamedMusic/1.2").build()
     val religiousTerms = listOf("quran", "qur'an", "قرآن", "اذكار", "أذكار", "دعاء", "تلاوة", "recitation", "adhkar")
     val allResults = OkHttpClient().newCall(request).execute().use { response ->
