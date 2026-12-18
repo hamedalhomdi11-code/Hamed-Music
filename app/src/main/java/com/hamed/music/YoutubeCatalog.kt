@@ -113,7 +113,7 @@ internal object YoutubePlaybackResolver {
             .filter { !it.isVideoOnly && it.format == MediaFormat.MPEG_4 }
             .sortedWith(
                 compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
-                    it.codec.contains("avc", ignoreCase = true) || it.codec.contains("h264", ignoreCase = true)
+                    it.codec.orEmpty().contains("avc", ignoreCase = true) || it.codec.orEmpty().contains("h264", ignoreCase = true)
                 }.thenByDescending { it.height }
             )
             .firstOrNull { (it.url ?: it.content).startsWith("https://") }
