@@ -99,6 +99,8 @@ private fun OfficialYouTubePlayer(
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.loadsImagesAutomatically = true
+                setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                setBackgroundColor(android.graphics.Color.BLACK)
                 webChromeClient = WebChromeClient()
                 webViewClient = WebViewClient()
                 addJavascriptInterface(object {
@@ -215,14 +217,20 @@ private fun HamedMusicApp(
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFB99AFF), secondary = Color(0xFF55D6BE), background = Color(0xFF0D0D12), surface = Color(0xFF191923))) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF0D0D12)) {
-            if (pipMode) {
-                OfficialYouTubePlayer(activeTrack, true, { playing = it; onPlaybackChanged(it) }, onWebViewReady, {}, { playerError = it }, Modifier.fillMaxSize())
-            } else {
-                LazyColumn(
-                    state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                    contentPadding = PaddingValues(top = 24.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+            Column(Modifier.fillMaxSize()) {
+                // Keep one WebView attached outside the lazy list so scrolling and PiP never destroy playback.
+                OfficialYouTubePlayer(
+                    activeTrack, pipMode, { playing = it; onPlaybackChanged(it) }, onWebViewReady,
+                    {}, { playerError = it },
+                    if (pipMode) Modifier.fillMaxSize()
+                    else Modifier.fillMaxWidth().padding(horizontal = 16.dp).aspectRatio(16f / 9f)
+                )
+                if (!pipMode) {
+                    LazyColumn(
+                        state = listState, modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+                        contentPadding = PaddingValues(top = 24.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -243,15 +251,10 @@ private fun HamedMusicApp(
                     }
                     item {
                         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF211D2B)), shape = RoundedCornerShape(18.dp)) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OfficialYouTubePlayer(activeTrack, false, { playing = it; onPlaybackChanged(it) }, onWebViewReady,
-                                    { scope.launch {
-                                        val idx = latestTracks.indexOfFirst { it.preview == activeTrack?.preview }
-                                        if (idx >= 0 && idx + 1 < latestTracks.size) activeTrack = latestTracks[idx + 1]
-                                    } }, { playerError = it }, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(activeTrack?.title ?: "اختر فيديو من القائمة لبدء التشغيل", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
                                 Text(activeTrack?.artist ?: "مشغل YouTube الرسمي", color = Color.LightGray, fontSize = 12.sp)
-                                Text(if (playerError.isNotBlank()) playerError else if (playing) "يتم تشغيل الفيديو الآن" else "اختر فيديو ثم اضغط تشغيل داخل المشغل إذا لم يبدأ تلقائياً.", color = if (playerError.isNotBlank()) Color(0xFFFFB4AB) else Color(0xFF55D6BE), fontSize = 11.sp)
+                                Text(if (playerError.isNotBlank()) playerError else if (playing) "يتم تشغيل الفيديو الآن" else "اختر أغنية من القائمة لتشغيلها.", color = if (playerError.isNotBlank()) Color(0xFFFFB4AB) else Color(0xFF55D6BE), fontSize = 11.sp)
                             }
                         }
                     }
@@ -288,6 +291,7 @@ private fun HamedMusicApp(
                         }
                     }
                     if (loadingMore) item { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
+                    }
                 }
             }
         }
