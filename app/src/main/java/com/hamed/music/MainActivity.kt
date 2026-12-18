@@ -1,6 +1,9 @@
 package com.hamed.music
 
 import android.content.ComponentName
+import android.os.Build
+import android.app.PictureInPictureParams
+import android.util.Rational
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,6 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.ui.PlayerView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -33,15 +38,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
+import androidx.media3.common.util.UnstableApi
 
-data class Track(val title: String, val artist: String, val preview: String, val artwork: String, val releaseDate: String = "")
+data class Track(val title: String, val artist: String, val preview: String, val artwork: String, val releaseDate: String = "", val searchQuery: String = "")
 
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? by mutableStateOf(null)
     private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+    private var inPip by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,7 +58,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             HamedMusicApp(
                 player = controller,
+                pipMode = inPip,
+                onEnterPip = { enterMusicPip() },
                 onPlay = { queue, startIndex ->
+                    queue.getOrNull(startIndex)?.searchQuery?.let { MusicPlaybackService.prepareQueue(it) }
                     val items = queue.map { track ->
                         MediaItem.Builder().setUri(track.preview).setMediaMetadata(
                             MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
@@ -78,6 +85,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun enterMusicPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && controller?.isPlaying == true) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            enterPictureInPictureMode(params)
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        enterMusicPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+    }
+
     override fun onDestroy() {
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null
@@ -85,8 +111,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
-private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -> Unit, onAppend: (List<Track>) -> Unit) {
+private fun HamedMusicApp(player: MediaController?, pipMode: Boolean, onEnterPip: () -> Unit, onPlay: (List<Track>, Int) -> Unit, onAppend: (List<Track>) -> Unit) {
     val regions = listOf("اليمني", "العراقي", "الخليجي", "المصري", "العربي", "English")
     val separateCollections = listOf("الأغاني", "القرآن والأذكار")
     var collection by remember { mutableStateOf("الأغاني") }
@@ -118,7 +145,6 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
             if (fresh.isNotEmpty()) {
                 knownPreviews = knownPreviews + fresh.map { it.preview }
                 tracks = tracks + fresh
-                onAppend(fresh)
             }
         } catch (_: Exception) {
             // A failed refill must never interrupt the queue already playing.
@@ -186,7 +212,13 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
         background = Color(0xFF0D0D12), surface = Color(0xFF191923)
     )) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF0D0D12)) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+            if (pipMode) {
+                AndroidView(
+                    factory = { context -> PlayerView(context).apply { useController = true; this.player = player } },
+                    update = { it.player = player },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                 Spacer(Modifier.height(28.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -271,6 +303,11 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                 // controls to Bluetooth AVRCP steering-wheel buttons and headset controls.
                 Card(Modifier.fillMaxWidth().padding(top = 10.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF211D2B)), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        AndroidView(
+                            factory = { context -> PlayerView(context).apply { useController = true; this.player = player } },
+                            update = { it.player = player },
+                            modifier = Modifier.fillMaxWidth().height(190.dp)
+                        )
                         Text(currentTrack?.title ?: "جاهز للتشغيل", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text(currentTrack?.artist ?: "اختر أغنية من القائمة", color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -284,6 +321,9 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                             }
                             IconButton(onClick = { volume = (volume + 0.1f).coerceAtMost(1f); player?.volume = volume }) {
                                 Icon(Icons.Default.VolumeUp, "رفع الصوت", tint = Color.White)
+                            }
+                            IconButton(onClick = onEnterPip, enabled = player?.isPlaying == true) {
+                                Icon(Icons.Default.PictureInPictureAlt, "نافذة عائمة", tint = Color(0xFF55D6BE))
                             }
                         }
                     }
@@ -326,57 +366,15 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
 }
 
 private suspend fun loadTracks(region: String, query: String, religious: Boolean, offset: Int = 0): List<Track> = withContext(Dispatchers.IO) {
-    val country = when (region) {
-        "العراقي" -> "iq"
-        "المصري", "العربي" -> "eg"
-        "English" -> "us"
-        else -> "sa"
-    }
     val regionalTerm = when (region) {
-        "اليمني" -> "Yemeni popular songs hits"
-        "العراقي" -> "Iraqi popular songs hits"
-        "الخليجي" -> "Khaleeji Gulf popular songs hits"
-        "المصري" -> "Egyptian popular songs hits"
-        "العربي" -> "Arabic popular songs top hits"
-        "English" -> "popular English hit songs"
-        else -> "Quran recitation adhkar"
+        "اليمني" -> "Yemeni songs music"
+        "العراقي" -> "Iraqi songs music"
+        "الخليجي" -> "Khaleeji Gulf songs music"
+        "المصري" -> "Egyptian songs music"
+        "العربي" -> "Arabic songs music"
+        "English" -> "popular English songs"
+        else -> if (religious) "Quran recitation adhkar" else "popular Arabic songs"
     }
     val term = if (query.isBlank()) regionalTerm else "$regionalTerm $query"
-    val url = "https://itunes.apple.com/search?term=" + java.net.URLEncoder.encode(term, "UTF-8") +
-        "&country=$country&media=music&entity=song&limit=200&offset=$offset"
-    val request = Request.Builder().url(url).header("User-Agent", "HamedMusic/1.2").build()
-    val religiousTerms = listOf("quran", "qur'an", "قرآن", "اذكار", "أذكار", "دعاء", "تلاوة", "recitation", "adhkar")
-    val allResults = OkHttpClient().newCall(request).execute().use { response ->
-        if (!response.isSuccessful) error("HTTP ${response.code}")
-        val array = JSONObject(response.body?.string() ?: "{}").optJSONArray("results")
-            ?: return@withContext emptyList()
-        (0 until array.length()).mapNotNull { i ->
-            val item = array.optJSONObject(i) ?: return@mapNotNull null
-            val preview = item.optString("previewUrl")
-            if (preview.isBlank() || preview == "null") return@mapNotNull null
-            val title = item.optString("trackName", "بدون عنوان")
-            val artist = item.optString("artistName", "فنان غير معروف")
-            val searchable = "$title $artist".lowercase()
-            val looksReligious = religiousTerms.any { searchable.contains(it) }
-            val categoryMatches = if (religious) looksReligious else !looksReligious
-            if (!categoryMatches) return@mapNotNull null
-            val releaseDate = item.optString("releaseDate")
-            val released = runCatching { java.time.Instant.parse(releaseDate).toEpochMilli() }.getOrDefault(0L)
-            Track(title, artist, preview, item.optString("artworkUrl100", ""), releaseDate) to released
-        }
-    }
-    // Widen the time window until a useful number of matches is available.
-    // iTunes relevance order is retained as a practical signal for well-known tracks.
-    val windowsInDays = listOf(30, 60, 90, 180, 365, Int.MAX_VALUE)
-    val collected = mutableListOf<Track>()
-    val seen = mutableSetOf<String>()
-    for (days in windowsInDays) {
-        val cutoff = if (days == Int.MAX_VALUE) 0L else
-            System.currentTimeMillis() - days.toLong() * 24L * 60L * 60L * 1000L
-        allResults.forEach { (track, released) ->
-            if (released >= cutoff && seen.add(track.preview)) collected.add(track)
-        }
-        if (collected.size >= 30 || days == Int.MAX_VALUE) break
-    }
-    collected
+    YoutubeCatalog.searchTracks(term, music = !religious, offset = offset)
 }
