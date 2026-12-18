@@ -30,6 +30,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -127,7 +128,11 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
         if (player == null) return@DisposableEffect onDispose { }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playbackRevision++ }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { playbackRevision++ }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                playbackRevision++
+                val uri = mediaItem?.localConfiguration?.uri?.toString()
+                activeTrack = tracks.firstOrNull { it.preview == uri } ?: activeTrack
+            }
             override fun onPlaybackStateChanged(playbackState: Int) { playbackRevision++ }
         }
         player.addListener(listener)
@@ -202,8 +207,10 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                             scope.launch {
                                 try {
                                     tracks = if (item == "الأغاني") regions.flatMap { loadTracks(it, "", false) }
-                                        .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
+                                        .distinctBy { it.preview }.sortedByDescending { it.releaseDate }
                                     else loadTracks("القرآن والأذكار", "", true)
+                                    page = 0
+                                    knownPreviews = tracks.map { it.preview }.toSet()
                                     error = if (tracks.isEmpty()) "لا توجد نتائج متاحة حالياً في هذه القائمة." else null
                                 } catch (_: Exception) { error = "تعذر تحميل القائمة." }
                                 finally { loading = false }
@@ -223,6 +230,8 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                                     else if (region == "الكل") regions.flatMap { loadTracks(it, query, false) }
                                         .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
                                     else loadTracks(region, query, false)
+                                    page = 0
+                                    knownPreviews = tracks.map { it.preview }.toSet()
                                     error = if (tracks.isEmpty()) "لا توجد نتائج متاحة حالياً." else null
                                 } catch (_: Exception) { error = "تعذر تحميل هذه القائمة." }
                                 finally { loading = false }
@@ -246,6 +255,8 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                                 else if (selected == "الكل") regions.flatMap { loadTracks(it, query, false) }
                                     .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
                                 else loadTracks(selected, query, false)
+                            page = 0
+                            knownPreviews = tracks.map { it.preview }.toSet()
                             if (tracks.isEmpty()) error = "لم نعثر على نتائج مطابقة. جرّب كلمة بحث أخرى."
                         } catch (_: Exception) { error = "تعذر جلب النتائج. تحقق من الإنترنت وحاول مجدداً." }
                         loading = false
