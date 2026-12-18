@@ -94,6 +94,7 @@ class MusicPlaybackService : MediaSessionService() {
                         val additions = fresh.map { track ->
                             MediaItem.Builder()
                                 .setUri(track.preview)
+                                .setMimeType("application/dash+xml")
                                 .setMediaMetadata(
                                     MediaMetadata.Builder()
                                         .setTitle(track.title)
