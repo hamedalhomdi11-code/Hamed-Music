@@ -1,6 +1,7 @@
 package com.hamed.music
 
 import android.net.Uri
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -18,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
 
+@OptIn(UnstableApi::class)
 class MusicPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var player: ExoPlayer? = null
@@ -80,7 +82,7 @@ class MusicPlaybackService : MediaSessionService() {
                 val query = queueSearchQuery.ifBlank { "popular Arabic music songs" }
                 var attempts = 0
                 while (attempts < 4 && exoPlayer.mediaItemCount - exoPlayer.currentMediaItemIndex <= 4) {
-                    val batch = YoutubeCatalog.searchBatch(query, true, refillPage)
+                    val batch = YoutubeCatalog.searchBatch(query, queueMusicSearch, refillPage)
                     refillPage = batch.nextPage
                     val fresh = batch.tracks.filter { queuedUrls.add(it.preview) }
                     if (fresh.isNotEmpty()) {
@@ -123,9 +125,11 @@ class MusicPlaybackService : MediaSessionService() {
     companion object {
         @Volatile var queueSearchQuery: String = "popular Arabic music songs"
         @Volatile var queueGeneration: Int = 0
+        @Volatile var queueMusicSearch: Boolean = true
 
-        fun prepareQueue(query: String) {
+        fun prepareQueue(query: String, musicSearch: Boolean) {
             queueSearchQuery = query.ifBlank { "popular Arabic music songs" }
+            queueMusicSearch = musicSearch
             queueGeneration += 1
         }
     }
