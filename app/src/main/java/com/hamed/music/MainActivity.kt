@@ -40,7 +40,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import androidx.media3.common.util.UnstableApi
 
-data class Track(val title: String, val artist: String, val preview: String, val artwork: String, val releaseDate: String = "", val searchQuery: String = "")
+data class Track(val title: String, val artist: String, val preview: String, val artwork: String, val releaseDate: String = "", val searchQuery: String = "", val musicSearch: Boolean = true)
 
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? by mutableStateOf(null)
@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
                 pipMode = inPip,
                 onEnterPip = { enterMusicPip() },
                 onPlay = { queue, startIndex ->
-                    queue.getOrNull(startIndex)?.searchQuery?.let { MusicPlaybackService.prepareQueue(it) }
+                    queue.getOrNull(startIndex)?.let { MusicPlaybackService.prepareQueue(it.searchQuery, it.musicSearch) }
                     val items = queue.map { track ->
                         MediaItem.Builder().setUri(track.preview).setMediaMetadata(
                             MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
