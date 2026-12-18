@@ -99,29 +99,31 @@ internal object YoutubePlaybackResolver {
     private data class CachedStream(val url: String, val createdAt: Long)
     private val cache = ConcurrentHashMap<String, CachedStream>()
 
-    fun resolve(watchUrl: String): String {
+    // Resolve only the original YouTube watch URL. DASH manifest and segment URLs
+    // pass through unchanged when ResolvingDataSource asks to resolve them.
+    fun resolve(uri: String): String {
+        val isWatchUrl = uri.contains("youtube.com/watch") ||
+            uri.contains("youtube.com/shorts/") ||
+            uri.contains("music.youtube.com/watch") ||
+            uri.contains("youtu.be/")
+        if (!isWatchUrl) return uri
+
         val now = System.currentTimeMillis()
-        cache[watchUrl]?.let {
+        cache[uri]?.let {
             if (now - it.createdAt < 15 * 60 * 1000L) return it.url
-            cache.remove(watchUrl)
+            cache.remove(uri)
         }
 
-        val info = StreamInfo.getInfo(watchUrl)
-        // Media3 is explicitly configured for progressive MP4. Prefer a muxed AVC stream
-        // (audio + video in one file) so both the picture and sound are decoded.
-        val muxedMp4 = info.videoStreams
-            .filter { !it.isVideoOnly && it.format == MediaFormat.MPEG_4 }
-            .sortedWith(
-                compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
-                    it.codec.orEmpty().contains("avc", ignoreCase = true) || it.codec.orEmpty().contains("h264", ignoreCase = true)
-                }.thenByDescending { it.height }
+        val info = StreamInfo.getInfo(uri)
+        val dashManifest = info.dashMpdUrl
+            ?.takeIf { it.startsWith("https://") }
+            ?: throw IOException(
+                "YouTube did not provide a DASH video manifest. " +
+                    "Audio/video streams: ${info.audioStreams.size}/${info.videoStreams.size}"
             )
-            .firstOrNull { (it.url ?: it.content).startsWith("https://") }
-            ?: throw IOException("YouTube did not provide a compatible MP4 video with audio")
 
-        val streamUrl = muxedMp4.url ?: muxedMp4.content
-        cache[watchUrl] = CachedStream(streamUrl, now)
+        cache[uri] = CachedStream(dashManifest, now)
         if (cache.size > 120) cache.entries.firstOrNull()?.let { cache.remove(it.key) }
-        return streamUrl
+        return dashManifest
     }
 }
