@@ -120,7 +120,7 @@ private fun OfficialYouTubePlayer(
                         playerVars:{playsinline:1,controls:1,rel:0,enablejsapi:1},
                         events:{onStateChange:function(e){if(window.HamedBridge)HamedBridge.state(e.data);}}
                       });
-                      window.playerReady=true;
+                      window.playerReady=true;\n                      if(window.pendingVideo){ytPlayer.loadVideoById(window.pendingVideo);window.pendingVideo=null;}
                     }
                     function playVideo(id){if(ytPlayer){ytPlayer.loadVideoById(id);}}
                     </script><script src="https://www.youtube.com/iframe_api"></script></body></html>
