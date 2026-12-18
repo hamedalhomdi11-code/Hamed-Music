@@ -3,6 +3,7 @@ package com.hamed.music
 import android.app.PictureInPictureParams
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
 import android.util.Rational
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -87,6 +88,7 @@ private fun OfficialYouTubePlayer(
     onPlaybackChanged: (Boolean) -> Unit,
     onWebViewReady: (WebView) -> Unit,
     onEnded: () -> Unit,
+    onPlayerError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
@@ -95,7 +97,7 @@ private fun OfficialYouTubePlayer(
             WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = true
+                settings.mediaPlaybackRequiresUserGesture = false
                 settings.loadsImagesAutomatically = true
                 webChromeClient = WebChromeClient()
                 webViewClient = WebViewClient()
@@ -105,6 +107,12 @@ private fun OfficialYouTubePlayer(
                             onPlaybackChanged(value == 1)
                             if (value == 0) onEnded()
                         }
+                    }
+                    @JavascriptInterface fun playerError(value: Int) {
+                        post { onPlayerError("تعذر تشغيل الفيديو من YouTube (رمز الخطأ $value). جرّب فيديو آخر أو افتح YouTube للتحقق من توفره.") }
+                    }
+                    @JavascriptInterface fun ready() {
+                        post { onPlayerError("") }
                     }
                 }, "HamedBridge")
                 onWebViewReady(this)
@@ -117,12 +125,17 @@ private fun OfficialYouTubePlayer(
                     var ytPlayer;
                     function onYouTubeIframeAPIReady(){
                       ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'',
-                        playerVars:{playsinline:1,controls:1,rel:0,enablejsapi:1},
-                        events:{onStateChange:function(e){if(window.HamedBridge)HamedBridge.state(e.data);}}
+                        playerVars:{playsinline:1,controls:1,rel:0,enablejsapi:1,origin:'https://www.youtube.com'},
+                        events:{
+                          onReady:function(){if(window.HamedBridge)HamedBridge.ready();if(window.pendingVideo){playVideo(window.pendingVideo);window.pendingVideo=null;}},
+                          onStateChange:function(e){if(window.HamedBridge)HamedBridge.state(e.data);},
+                          onError:function(e){if(window.HamedBridge)HamedBridge.playerError(e.data);}
+                        }
                       });
-                      window.playerReady=true;\n                      if(window.pendingVideo){ytPlayer.loadVideoById(window.pendingVideo);window.pendingVideo=null;}
+                      window.playerReady=true;
+                      if(window.pendingVideo){playVideo(window.pendingVideo);window.pendingVideo=null;}
                     }
-                    function playVideo(id){if(ytPlayer){ytPlayer.loadVideoById(id);}}
+                    function playVideo(id){if(ytPlayer){ytPlayer.loadVideoById({videoId:id});ytPlayer.playVideo();}else{window.pendingVideo=id;}}
                     </script><script src="https://www.youtube.com/iframe_api"></script></body></html>
                     """.trimIndent(),
                     "text/html", "UTF-8", null
@@ -156,6 +169,7 @@ private fun HamedMusicApp(
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var playing by remember { mutableStateOf(false) }
+    var playerError by remember { mutableStateOf("") }
     var page by remember { mutableIntStateOf(0) }
     var loadingMore by remember { mutableStateOf(false) }
     var known by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -202,7 +216,7 @@ private fun HamedMusicApp(
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFB99AFF), secondary = Color(0xFF55D6BE), background = Color(0xFF0D0D12), surface = Color(0xFF191923))) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF0D0D12)) {
             if (pipMode) {
-                OfficialYouTubePlayer(activeTrack, true, { playing = it; onPlaybackChanged(it) }, onWebViewReady, {}, Modifier.fillMaxSize())
+                OfficialYouTubePlayer(activeTrack, true, { playing = it; onPlaybackChanged(it) }, onWebViewReady, {}, { playerError = it }, Modifier.fillMaxSize())
             } else {
                 LazyColumn(
                     state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -234,10 +248,10 @@ private fun HamedMusicApp(
                                     { scope.launch {
                                         val idx = latestTracks.indexOfFirst { it.preview == activeTrack?.preview }
                                         if (idx >= 0 && idx + 1 < latestTracks.size) activeTrack = latestTracks[idx + 1]
-                                    } }, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                                    } }, { playerError = it }, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                                 Text(activeTrack?.title ?: "اختر فيديو من القائمة لبدء التشغيل", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
                                 Text(activeTrack?.artist ?: "مشغل YouTube الرسمي", color = Color.LightGray, fontSize = 12.sp)
-                                Text("استخدم أزرار YouTube الأصلية للتحكم بالفيديو والصوت.", color = Color(0xFF55D6BE), fontSize = 11.sp)
+                                Text(if (playerError.isNotBlank()) playerError else if (playing) "يتم تشغيل الفيديو الآن" else "اختر فيديو ثم اضغط تشغيل داخل المشغل إذا لم يبدأ تلقائياً.", color = if (playerError.isNotBlank()) Color(0xFFFFB4AB) else Color(0xFF55D6BE), fontSize = 11.sp)
                             }
                         }
                     }
