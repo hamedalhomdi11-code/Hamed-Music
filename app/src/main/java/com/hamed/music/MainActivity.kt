@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
                 onPlay = { queue, startIndex ->
                     queue.getOrNull(startIndex)?.let { MusicPlaybackService.prepareQueue(it.searchQuery, it.musicSearch) }
                     val items = queue.map { track ->
-                        MediaItem.Builder().setUri(track.preview).setMimeType(MimeTypes.VIDEO_MP4)
+                        MediaItem.Builder().setUri(track.preview).setMimeType("application/dash+xml")
                             .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
                                 .setArtworkUri(android.net.Uri.parse(track.artwork)).build()).build()
                     }
@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onAppend = { additions ->
                     val items = additions.map { track ->
-                        MediaItem.Builder().setUri(track.preview).setMimeType(MimeTypes.VIDEO_MP4)
+                        MediaItem.Builder().setUri(track.preview).setMimeType("application/dash+xml")
                             .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
                                 .setArtworkUri(android.net.Uri.parse(track.artwork)).build()).build()
                     }
