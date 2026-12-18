@@ -103,6 +103,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
     var knownPreviews by remember { mutableStateOf<Set<String>>(emptySet()) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val latestTracks by rememberUpdatedState(tracks)
 
     suspend fun loadMoreTracks() {
         if (loadingMore || collection != "الأغاني") return
@@ -131,7 +132,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 playbackRevision++
                 val uri = mediaItem?.localConfiguration?.uri?.toString()
-                activeTrack = tracks.firstOrNull { it.preview == uri } ?: activeTrack
+                activeTrack = latestTracks.firstOrNull { it.preview == uri } ?: activeTrack
             }
             override fun onPlaybackStateChanged(playbackState: Int) { playbackRevision++ }
         }
@@ -228,7 +229,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                                 try {
                                     tracks = if (collection == "القرآن والأذكار") loadTracks("القرآن والأذكار", query, true)
                                     else if (region == "الكل") regions.flatMap { loadTracks(it, query, false) }
-                                        .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
+                                        .distinctBy { it.preview }.sortedByDescending { it.releaseDate }
                                     else loadTracks(region, query, false)
                                     page = 0
                                     knownPreviews = tracks.map { it.preview }.toSet()
@@ -253,7 +254,7 @@ private fun HamedMusicApp(player: MediaController?, onPlay: (List<Track>, Int) -
                         try {
                             tracks = if (collection == "القرآن والأذكار") loadTracks("القرآن والأذكار", query, true)
                                 else if (selected == "الكل") regions.flatMap { loadTracks(it, query, false) }
-                                    .distinctBy { it.preview }.sortedByDescending { it.releaseDate }.take(50)
+                                    .distinctBy { it.preview }.sortedByDescending { it.releaseDate }
                                 else loadTracks(selected, query, false)
                             page = 0
                             knownPreviews = tracks.map { it.preview }.toSet()
