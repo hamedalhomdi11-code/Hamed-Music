@@ -122,6 +122,7 @@ private fun HamedMusicApp(player: MediaController?, pipMode: Boolean, onEnterPip
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var playerError by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var playbackRevision by remember { mutableIntStateOf(0) }
     var volume by remember { mutableFloatStateOf(0.75f) }
@@ -131,7 +132,7 @@ private fun HamedMusicApp(player: MediaController?, pipMode: Boolean, onEnterPip
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val latestTracks by rememberUpdatedState(tracks)
-    val headerItemCount = 6
+    val headerItemCount = 5
 
     suspend fun loadMoreTracks() {
         if (loadingMore || collection != "الأغاني") return
@@ -178,11 +179,15 @@ private fun HamedMusicApp(player: MediaController?, pipMode: Boolean, onEnterPip
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playbackRevision++ }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                playerError = null
                 playbackRevision++
                 val uri = mediaItem?.localConfiguration?.uri?.toString()
                 activeTrack = latestTracks.firstOrNull { it.preview == uri } ?: activeTrack
             }
             override fun onPlaybackStateChanged(playbackState: Int) { playbackRevision++ }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                playerError = "تعذر تشغيل هذا الفيديو: " + (error.cause?.message ?: error.errorCodeName)
+            }
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
@@ -277,6 +282,7 @@ private fun HamedMusicApp(player: MediaController?, pipMode: Boolean, onEnterPip
                                 )
                                 Text(currentTrack?.title ?: "شغّل فيديو من القائمة", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
                                 Text(currentTrack?.artist ?: "فيديو YouTube سيظهر هنا", color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
+                                playerError?.let { Text(it, color = Color(0xFFFFB4AB), fontSize = 11.sp, maxLines = 2) }
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                                     IconButton(onClick = { player?.seekToPreviousMediaItem() }, enabled = player != null) { Icon(Icons.Default.SkipPrevious, "السابق", tint = Color.White) }
                                     IconButton(onClick = { if (isPlaying) player?.pause() else player?.play() }, enabled = player != null) {
