@@ -261,7 +261,6 @@ private suspend fun loadTracks(region: String, query: String, religious: Boolean
         "English" -> "us"
         else -> "sa"
     }
-    // Search for popular catalogue matches, not only releases labelled as new.
     val regionalTerm = when (region) {
         "اليمني" -> "Yemeni popular songs hits"
         "العراقي" -> "Iraqi popular songs hits"
@@ -275,38 +274,37 @@ private suspend fun loadTracks(region: String, query: String, religious: Boolean
     val url = "https://itunes.apple.com/search?term=" + java.net.URLEncoder.encode(term, "UTF-8") +
         "&country=$country&media=music&entity=song&limit=200"
     val request = Request.Builder().url(url).header("User-Agent", "HamedMusic/1.2").build()
-    val client = OkHttpClient()
     val religiousTerms = listOf("quran", "qur'an", "قرآن", "اذكار", "أذكار", "دعاء", "تلاوة", "recitation", "adhkar")
-    val seen = mutableSetOf<String>()
-    val collected = mutableListOf<Track>()
-    // Progressive fallback: 30d -> 60d -> 90d -> 180d -> 365d -> all years.
-    // Keep the provider's relevance order within each window (a practical popularity signal).
+    val allResults = OkHttpClient().newCall(request).execute().use { response ->
+        if (!response.isSuccessful) error("HTTP ${response.code}")
+        val array = JSONObject(response.body?.string() ?: "{}").optJSONArray("results")
+            ?: return@withContext emptyList()
+        (0 until array.length()).mapNotNull { i ->
+            val item = array.optJSONObject(i) ?: return@mapNotNull null
+            val preview = item.optString("previewUrl")
+            if (preview.isBlank() || preview == "null") return@mapNotNull null
+            val title = item.optString("trackName", "بدون عنوان")
+            val artist = item.optString("artistName", "فنان غير معروف")
+            val searchable = "$title $artist".lowercase()
+            val looksReligious = religiousTerms.any { searchable.contains(it) }
+            val categoryMatches = if (religious) looksReligious else !looksReligious
+            if (!categoryMatches) return@mapNotNull null
+            val releaseDate = item.optString("releaseDate")
+            val released = runCatching { java.time.Instant.parse(releaseDate).toEpochMilli() }.getOrDefault(0L)
+            Track(title, artist, preview, item.optString("artworkUrl100", ""), releaseDate) to released
+        }
+    }
+    // Widen the time window until a useful number of matches is available.
+    // iTunes relevance order is retained as a practical signal for well-known tracks.
     val windowsInDays = listOf(30, 60, 90, 180, 365, Int.MAX_VALUE)
+    val collected = mutableListOf<Track>()
+    val seen = mutableSetOf<String>()
     for (days in windowsInDays) {
-        val responseTracks = client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code}")
-            val array = JSONObject(response.body?.string() ?: "{}").optJSONArray("results")
-                ?: return@use emptyList<Track>()
-            val cutoff = if (days == Int.MAX_VALUE) 0L else
-                System.currentTimeMillis() - days.toLong() * 24L * 60L * 60L * 1000L
-            (0 until array.length()).mapNotNull { i ->
-                val item = array.optJSONObject(i) ?: return@mapNotNull null
-                val preview = item.optString("previewUrl")
-                val releaseDate = item.optString("releaseDate")
-                val released = runCatching { java.time.Instant.parse(releaseDate).toEpochMilli() }.getOrDefault(0L)
-                val title = item.optString("trackName", "بدون عنوان")
-                val artist = item.optString("artistName", "فنان غير معروف")
-                val searchable = "$title $artist".lowercase()
-                val looksReligious = religiousTerms.any { searchable.contains(it) }
-                val categoryMatches = if (religious) looksReligious else !looksReligious
-                if (preview.isBlank() || preview == "null" || released < cutoff || !categoryMatches) null
-                else Track(title, artist, preview, item.optString("artworkUrl100", ""), releaseDate)
-            }
+        val cutoff = if (days == Int.MAX_VALUE) 0L else
+            System.currentTimeMillis() - days.toLong() * 24L * 60L * 60L * 1000L
+        allResults.forEach { (track, released) ->
+            if (released >= cutoff && seen.add(track.preview)) collected.add(track)
         }
-        responseTracks.forEach { track ->
-            if (seen.add(track.preview)) collected.add(track)
-        }
-        // Do not stop at a tiny handful of recent releases; broaden until there is a useful list.
         if (collected.size >= 30 || days == Int.MAX_VALUE) break
     }
     collected
