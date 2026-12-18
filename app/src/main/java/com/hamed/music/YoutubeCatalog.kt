@@ -9,8 +9,6 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request as ExtractorRequest
 import org.schabi.newpipe.extractor.downloader.Response as ExtractorResponse
-import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
-import org.schabi.newpipe.extractor.search.SearchExtractor
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -62,9 +60,10 @@ internal object YoutubeCatalog {
     }
 
     fun searchTracks(query: String, music: Boolean, offset: Int): List<Track> {
-        val page = if (offset == 0) null else cursors[query]
+        val key = "$music|$query"
+        val page = if (offset == 0) null else cursors[key]
         val result = searchBatch(query, music, page)
-        if (result.nextPage == null) cursors.remove(query) else cursors[query] = result.nextPage
+        if (result.nextPage == null) cursors.remove(key) else cursors[key] = result.nextPage
         return result.tracks
     }
 
@@ -87,7 +86,8 @@ internal object YoutubeCatalog {
                     preview = item.url,
                     artwork = thumbnail,
                     releaseDate = item.textualUploadDate.orEmpty(),
-                    searchQuery = query
+                    searchQuery = query,
+                    musicSearch = music
                 )
             }
         return YoutubeSearchBatch(tracks, result.nextPage)
