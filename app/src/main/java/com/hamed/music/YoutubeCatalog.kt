@@ -4,6 +4,7 @@ import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -101,16 +102,24 @@ internal object YoutubePlaybackResolver {
     fun resolve(watchUrl: String): String {
         val now = System.currentTimeMillis()
         cache[watchUrl]?.let {
-            if (now - it.createdAt < 20 * 60 * 1000L) return it.url
+            if (now - it.createdAt < 15 * 60 * 1000L) return it.url
             cache.remove(watchUrl)
         }
+
         val info = StreamInfo.getInfo(watchUrl)
-        // Prefer a muxed stream so the same item supports video/PiP and audio-only background playback.
-        val muxed = info.videoStreams.firstOrNull { !it.isVideoOnly }?.content
-        val audio = info.audioStreams.firstOrNull()?.content
-        val streamUrl = muxed?.takeIf { it.startsWith("http") }
-            ?: audio?.takeIf { it.startsWith("http") }
-            ?: throw IOException("YouTube did not provide a playable stream")
+        // Media3 is explicitly configured for progressive MP4. Prefer a muxed AVC stream
+        // (audio + video in one file) so both the picture and sound are decoded.
+        val muxedMp4 = info.videoStreams
+            .filter { !it.isVideoOnly && it.format == MediaFormat.MPEG_4 }
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
+                    it.codec.contains("avc", ignoreCase = true) || it.codec.contains("h264", ignoreCase = true)
+                }.thenByDescending { it.height }
+            )
+            .firstOrNull { (it.url ?: it.content).startsWith("https://") }
+            ?: throw IOException("YouTube did not provide a compatible MP4 video with audio")
+
+        val streamUrl = muxedMp4.url ?: muxedMp4.content
         cache[watchUrl] = CachedStream(streamUrl, now)
         if (cache.size > 120) cache.entries.firstOrNull()?.let { cache.remove(it.key) }
         return streamUrl
