@@ -109,7 +109,7 @@ private fun OfficialYouTubePlayer(
                         }
                     }
                     @JavascriptInterface fun playerError(value: Int) {
-                        post { onPlayerError("تعذر تشغيل الفيديو من YouTube (رمز الخطأ $value). جرّب فيديو آخر أو افتح YouTube للتحقق من توفره.") }
+                        post { onPlayerError(if (value == 101 || value == 150 || value == 152) "YouTube منع تشغيل هذا الفيديو داخل التطبيق (رمز الخطأ $value). جرّب نسخة أخرى من الفيديو أو افتحه مباشرة في YouTube." else "تعذر تشغيل الفيديو من YouTube (رمز الخطأ $value). تحقق من الاتصال أو جرّب فيديو آخر.") }
                     }
                     @JavascriptInterface fun ready() {
                         post { onPlayerError("") }
@@ -117,7 +117,7 @@ private fun OfficialYouTubePlayer(
                 }, "HamedBridge")
                 onWebViewReady(this)
                 loadDataWithBaseURL(
-                    "https://www.youtube.com",
+                    "https://appassets.androidplatform.net/",
                     """
                     <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
                     <style>html,body,#player{margin:0;width:100%;height:100%;background:#000;overflow:hidden}</style></head>
@@ -125,7 +125,7 @@ private fun OfficialYouTubePlayer(
                     var ytPlayer;
                     function onYouTubeIframeAPIReady(){
                       ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'',
-                        playerVars:{playsinline:1,controls:1,rel:0,enablejsapi:1,origin:'https://www.youtube.com'},
+                        playerVars:{playsinline:1,controls:1,rel:0,enablejsapi:1,origin:'https://appassets.androidplatform.net'},
                         events:{
                           onReady:function(){if(window.HamedBridge)HamedBridge.ready();if(window.pendingVideo){playVideo(window.pendingVideo);window.pendingVideo=null;}},
                           onStateChange:function(e){if(window.HamedBridge)HamedBridge.state(e.data);},
